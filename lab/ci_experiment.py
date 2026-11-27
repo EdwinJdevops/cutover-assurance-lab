@@ -106,8 +106,37 @@ def barrier_scenarios():
     record("barrier-ledger-diverged",wait_for("NO-GO","barrier ledger mismatch"))
 
 
+
+def acknowledgement_boundary():
+    """Model an external success acknowledgement not backed by a ledger commit."""
+    import uuid
+    from lab import connect, SOURCE, TARGET
+    fresh()
+    baseline = wait_for("UNKNOWN", "missing independently verified")
+    with connect(SOURCE) as src, connect(TARGET) as dst:
+        acknowledged = {r[0] for r in src.execute("SELECT DISTINCT event_id::text FROM ledger_entries")}
+        target_ids = {r[0] for r in dst.execute("SELECT DISTINCT event_id::text FROM ledger_entries")}
+    assert acknowledged and acknowledged == target_ids
+    assert baseline["barrier"]["matched"]
+    assert baseline["source"]["digest"] == baseline["target"]["digest"]
+    record("ack-control", {"missing": sorted(acknowledged-target_ids), "assessment": baseline})
+    phantom = str(uuid.uuid4())
+    acknowledged.add(phantom)
+    after = wait_for("UNKNOWN", "missing independently verified")
+    with connect(TARGET) as dst:
+        target_ids = {r[0] for r in dst.execute("SELECT DISTINCT event_id::text FROM ledger_entries")}
+    missing = acknowledged-target_ids
+    assert after["barrier"]["matched"]
+    assert after["source"]["digest"] == after["target"]["digest"]
+    assert missing == {phantom}
+    record("ack-without-commit", {"missing": sorted(missing), "assessment": after,
+        "fault": "synthetic external acknowledgement without commit",
+        "scope": "membership only; not production authorization"})
+
+
 def main():
     try:
+        acknowledgement_boundary()
         barrier_scenarios()
         fresh()
         record("baseline",wait_for("UNKNOWN","missing independently verified"))
